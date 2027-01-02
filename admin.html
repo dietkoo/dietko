@@ -98,6 +98,11 @@ td small{display:block;color:var(--mute)}
 .line{display:flex;justify-content:space-between;gap:12px;font-variant-numeric:tabular-nums;padding:2px 0}
 .line.big{font-size:19px;font-weight:800;color:var(--gd);border-top:2px solid var(--line);margin-top:6px;padding-top:8px}
 #bdbody table{margin:10px 0}#bdclose{display:block;margin:14px 0 0 auto}
+.pay{display:flex;gap:28px;align-items:center;flex-wrap:wrap;margin:6px 0 22px}
+.pay svg{width:240px;max-width:100%;height:auto}
+.legend{list-style:none;display:grid;grid-template-columns:auto auto auto auto;gap:10px 18px;align-items:center;font-variant-numeric:tabular-nums}
+.legend li{display:contents}.legend i{display:inline-block;width:14px;height:14px;border-radius:50%;margin-right:8px;vertical-align:-1px}
+.legend strong{font-size:22px;text-align:right}.legend .v{text-align:right}
 </style>
 </head>
 <body>
@@ -130,7 +135,7 @@ td small{display:block;color:var(--mute)}
   </div>
   <p id="state" role="status" class="empty" hidden></p>
 
-  <section id="sales" class="view on"><h1>Sales</h1><div class="kpis" id="kpis" aria-live="polite"></div><h2>Items sold</h2><div class="tablebox" id="sold"></div></section>
+  <section id="sales" class="view on"><h1>Sales</h1><div class="kpis" id="kpis" aria-live="polite"></div><h2>Payments</h2><div id="pay" class="pay"></div><h2>Items sold</h2><div class="tablebox" id="sold"></div></section>
   <section id="bills" class="view"><h1>Bills</h1><div class="tablebox" id="billlist"></div></section>
   <section id="expenses" class="view"><h1>Expenses</h1>
     <div class="kpis" id="exptotal" aria-live="polite"></div>
@@ -146,7 +151,7 @@ td small{display:block;color:var(--mute)}
     <button type="button" id="printl">Print ledger</button>
   </section>
   <section id="menu" class="view"><h1>Menu</h1>
-    <form id="addcat" class="formrow" novalidate><div><label for="nc">New category</label><input id="nc"></div><button>Add category</button></form>
+    <form id="addcat" class="formrow" novalidate><div><label for="nc" id="nclabel">New category</label><input id="nc"></div><button id="csave">Add category</button><button type="button" id="ccancel" hidden>Cancel rename</button></form>
     <form id="additem" class="formrow card" novalidate>
       <div><label for="ic">Category</label><select id="ic"></select></div>
       <div><label for="in">Item name</label><input id="in"></div>
@@ -214,11 +219,26 @@ function drawSales(){
   const ok=bills.filter(b=>!b.cancelled),sales=sum(ok,b=>+b.total),spent=sum(expenses,e=>+e.amount),map={};
   ok.forEach(b=>b.bill_items.forEach(l=>{const m=map[l.name+'|'+l.category]||={name:l.name,cat:l.category,qty:0,amt:0};m.qty+=l.qty;m.amt+=l.qty*l.price}));
   const list=Object.values(map).sort((a,b)=>b.qty-a.qty||b.amt-a.amt),top=list[0]?.qty;
-  $('#kpis').innerHTML=kpis([['Total sales',rs(sales)],['Bills',ok.length],['Items sold',sum(list,x=>x.qty)],['Expenses',rs(spent)],['Sales minus expenses',rs(sales-spent)],...['Cash','UPI','Card'].map(p=>[p,rs(sum(ok.filter(b=>b.payment===p),b=>+b.total))])]);
+  $('#kpis').innerHTML=kpis([['Total sales',rs(sales)],['Bills',ok.length],['Items sold',sum(list,x=>x.qty)],['Expenses',rs(spent)],['Sales minus expenses',rs(sales-spent)]]);
+  drawPay(ok);
   $('#sold').innerHTML=list.length?`<table><thead><tr><th>Item</th><th>Category</th><th class="amt">Quantity</th><th class="amt">Amount before discount</th></tr></thead><tbody>${list.map(x=>`<tr><td>${esc(x.name)}<div class="bar" style="width:${x.qty/top*100}%"></div></td><td>${esc(x.cat)}</td><td class="amt">${x.qty}</td><td class="amt">${rs(x.amt)}</td></tr>`).join('')}</tbody></table>`:'<p class="empty">No items sold in these dates</p>';
 }
+/* round chart of sales by payment type */
+function drawPay(ok){
+  const P=[['Cash','Cash','#2e7d00'],['UPI','UPI','#b84a00'],['Card','Card','#1f5fa8']].map(([key,name,color])=>({name,color,amt:sum(ok.filter(b=>b.payment===key),b=>+b.total)}));
+  const total=sum(P,p=>p.amt);
+  /* whole percentages that always add up to 100 */
+  P.forEach(p=>{p.share=total?p.amt/total:0;p.pct=Math.floor(p.share*100)});
+  if(total)[...P].sort((a,b)=>(b.share*100-b.pct)-(a.share*100-a.pct)).slice(0,100-sum(P,p=>p.pct)).forEach(p=>p.pct++);
+  let at=0;
+  const slices=P.filter(p=>p.amt>0).map(p=>{const start=at;at+=p.share;const a=(start+p.share/2)*2*Math.PI;
+    return{ring:`<circle cx="100" cy="100" r="70" fill="none" stroke="${p.color}" stroke-width="46" pathLength="1000" stroke-dasharray="${p.share*1000} ${1000-p.share*1000}" stroke-dashoffset="${-start*1000}" transform="rotate(-90 100 100)"/>`,
+      text:p.share>=.07?`<text x="${100+70*Math.sin(a)}" y="${100-70*Math.cos(a)+5}" text-anchor="middle" fill="#fff" font-weight="700" font-size="15">${p.pct}%</text>`:''}});
+  $('#pay').innerHTML=`<svg viewBox="0 0 200 200" role="img" aria-label="${total?P.map(p=>`${p.name} ${p.pct}%`).join(', '):'No sales in these dates'}">${total?slices.map(x=>x.ring).join('')+slices.map(x=>x.text).join(''):'<circle cx="100" cy="100" r="70" fill="none" stroke="#e2e8dc" stroke-width="46"/>'}<text x="100" y="96" text-anchor="middle" font-size="11" fill="#5d6857">Total sales</text><text x="100" y="113" text-anchor="middle" font-size="${total>=1e6?11:15}" font-weight="800" fill="#1c2418">${rs(total)}</text></svg>
+  <ul class="legend">${P.map(p=>`<li><span style="color:${p.color};font-weight:700"><i style="background:${p.color}"></i>${p.name}</span><strong style="color:${p.color}">${p.pct}%</strong><span class="v">${rs(p.amt)}</span><span></span></li>`).join('')}</ul>`;
+}
 function drawBills(){
-  $('#billlist').innerHTML=bills.length?`<table><thead><tr><th>Bill</th><th>Date</th><th>Items</th><th>Payment</th><th class="amt">Total</th><th>Actions</th></tr></thead><tbody>${bills.map(b=>`<tr class="${b.cancelled?'void':''}"><td><button type="button" class="link" data-v="${esc(b.id)}" aria-label="View bill ${b.bill_no}">${b.bill_no}</button></td><td>${nice(b.day)}<small>${new Date(b.billed_at).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'})}${b.customer?' · '+esc(b.customer):''}</small></td><td>${sum(b.bill_items,l=>l.qty)}</td><td>${esc(b.payment)}</td><td class="amt">${rs(b.total)}</td><td><button class="link ${b.cancelled?'':'danger'}" data-c="${esc(b.id)}">${b.cancelled?'Restore':'Cancel bill'}</button></td></tr>`).join('')}</tbody></table>`:'<p class="empty">No bills in these dates</p>';
+  $('#billlist').innerHTML=bills.length?`<table><thead><tr><th>Bill</th><th>Date</th><th>Items</th><th>Payment</th><th class="amt">Total</th><th>Actions</th></tr></thead><tbody>${bills.map(b=>`<tr class="${b.cancelled?'void':''}"><td><button type="button" class="link" data-v="${esc(b.id)}" aria-label="View bill ${b.bill_no}">${b.bill_no}</button></td><td>${nice(b.day)}<small>${new Date(b.billed_at).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'})}${b.customer?' · '+esc(b.customer):''}</small></td><td>${sum(b.bill_items,l=>l.qty)}</td><td>${esc(b.payment)}</td><td class="amt">${rs(b.total)}</td><td><button class="link ${b.cancelled?'':'danger'}" data-c="${esc(b.id)}">${b.cancelled?'Restore':'Cancel bill'}</button><button class="link danger" data-del="${esc(b.id)}" aria-label="Delete bill ${b.bill_no}">Delete</button></td></tr>`).join('')}</tbody></table>`:'<p class="empty">No bills in these dates</p>';
 }
 function drawExpenses(){
   const from=$('#from').value,to=$('#to').value,total=sum(expenses,e=>+e.amount);
@@ -238,7 +258,7 @@ function drawMenu(){
   const keep=$('#ic').value;
   $('#ic').innerHTML=cats.map(c=>`<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
   if(cats.some(c=>c.id===keep))$('#ic').value=keep;
-  $('#menulist').innerHTML=cats.length?cats.map(c=>{const l=items.filter(i=>i.category_id===c.id);return`<div class="section"><div class="head"><h2>${esc(c.name)}</h2><button class="link danger" data-dc="${esc(c.id)}">Delete category</button></div>${l.length?`<div class="tablebox"><table>${l.map(i=>`<tr><td>${esc(i.name)}</td><td class="amt">${rs(i.price)}</td><td class="amt" style="width:150px"><button class="link" data-ed="${esc(i.id)}">Edit</button><button class="link danger" data-di="${esc(i.id)}">Delete</button></td></tr>`).join('')}</table></div>`:'<p class="empty">No items yet. Add one above</p>'}</div>`}).join(''):'<p class="empty">No categories yet. Add your first category above</p>';
+  $('#menulist').innerHTML=cats.length?cats.map(c=>{const l=items.filter(i=>i.category_id===c.id);return`<div class="section"><div class="head"><h2>${esc(c.name)}</h2><span><button class="link" data-rc="${esc(c.id)}">Rename</button><button class="link danger" data-dc="${esc(c.id)}">Delete category</button></span></div>${l.length?`<div class="tablebox"><table>${l.map(i=>`<tr><td>${esc(i.name)}</td><td class="amt">${rs(i.price)}</td><td class="amt" style="width:150px"><button class="link" data-ed="${esc(i.id)}">Edit</button><button class="link danger" data-di="${esc(i.id)}">Delete</button></td></tr>`).join('')}</table></div>`:'<p class="empty">No items yet. Add one above</p>'}</div>`}).join(''):'<p class="empty">No categories yet. Add your first category above</p>';
 }
 
 /* every change goes to the database first, then the screen reloads */
@@ -246,7 +266,7 @@ let saving=false;
 async function write(path,method,body,msg,undo){
   if(saving)return false;saving=true;
   try{await sb.req('/rest/v1/'+path,{method,body});await load(true);if(msg)toast(msg,undo);return true}
-  catch(e){toast(e.offline?'Not saved. Check the internet and try again':'Not saved: '+e.message);return false}
+  catch(e){toast(/permission denied for table bills/.test(e.message)?'Not deleted. Run delete-bills.sql in Supabase first':e.offline?'Not saved. Check the internet and try again':'Not saved: '+e.message);return false}
   finally{saving=false}
 }
 function fail(err,el,msg){$(err).textContent=msg;el.setAttribute('aria-invalid','true');el.focus()}
@@ -268,18 +288,27 @@ function showBill(b){
 }
 $('#bdclose').onclick=()=>$('#bd').close();
 $('#bd').onclick=e=>{if(e.target===e.currentTarget)e.currentTarget.close()};
-$('#billlist').onclick=e=>{const id=e.target.dataset.c;if(!id){const row=e.target.closest('tbody tr'),v=row?.querySelector('[data-v]');if(v)showBill(bills.find(x=>x.id===v.dataset.v));return}const b=bills.find(x=>x.id===id),to=!b.cancelled,set=v=>write('bills?id=eq.'+encodeURIComponent(id),'PATCH',{cancelled:v},`Bill ${b.bill_no} ${v?'cancelled':'restored'}`,()=>set(!v));set(to)};
+/* delete removes the bill and its items; Undo saves the same bill again */
+async function deleteBill(id){
+  const {bill_items,...row}=bills.find(x=>x.id===id);
+  await write('bills?id=eq.'+encodeURIComponent(id),'DELETE',null,`Bill ${row.bill_no} deleted`,()=>write('rpc/save_bill','POST',{b:{...row,items:bill_items}},`Bill ${row.bill_no} restored`));
+}
+$('#billlist').onclick=e=>{if(e.target.dataset.del)return deleteBill(e.target.dataset.del);const id=e.target.dataset.c;if(!id){const row=e.target.closest('tbody tr'),v=row?.querySelector('[data-v]');if(v)showBill(bills.find(x=>x.id===v.dataset.v));return}const b=bills.find(x=>x.id===id),to=!b.cancelled,set=v=>write('bills?id=eq.'+encodeURIComponent(id),'PATCH',{cancelled:v},`Bill ${b.bill_no} ${v?'cancelled':'restored'}`,()=>set(!v));set(to)};
 
 function stopEdit(){editing=null;$('#in').value=$('#ip').value='';$('#isave').textContent='Add item';$('#icancel').hidden=true}
-$('#addcat').onsubmit=async e=>{e.preventDefault();clearErr();const name=$('#nc').value.trim();if(!name)return fail('#merr',$('#nc'),'Enter a category name');if(await write('categories','POST',{name},'Category added'))$('#nc').value=''};
+$('#addcat').onsubmit=async e=>{e.preventDefault();clearErr();const name=$('#nc').value.trim();if(!name)return fail('#merr',$('#nc'),'Enter a category name');if(await write(renaming?'categories?id=eq.'+encodeURIComponent(renaming):'categories',renaming?'PATCH':'POST',{name},renaming?'Category renamed':'Category added'))stopRename()};
+let renaming=null;
+function stopRename(){renaming=null;$('#nc').value='';$('#nclabel').textContent='New category';$('#csave').textContent='Add category';$('#ccancel').hidden=true}
+$('#ccancel').onclick=()=>{clearErr();stopRename()};
 $('#additem').onsubmit=async e=>{e.preventDefault();clearErr();const name=$('#in').value.trim(),p=$('#ip').value,category_id=$('#ic').value;
   if(!category_id)return fail('#merr',$('#nc'),'Add a category first');if(!name)return fail('#merr',$('#in'),'Enter the item name');if(p===''||+p<0)return fail('#merr',$('#ip'),'Enter a price of 0 or more');
   if(await write(editing?'menu_items?id=eq.'+encodeURIComponent(editing):'menu_items',editing?'PATCH':'POST',{category_id,name,price:+p},editing?'Item updated':'Item added')){stopEdit();$('#in').focus()}};
 $('#icancel').onclick=()=>{clearErr();stopEdit()};
 $('#menulist').onclick=e=>{const t=e.target.dataset,q=encodeURIComponent;
+  if(t.rc){renaming=t.rc;$('#nc').value=cats.find(x=>x.id===t.rc).name;$('#nclabel').textContent='Category name';$('#csave').textContent='Save name';$('#ccancel').hidden=false;$('#nc').focus()}
   if(t.ed){const i=items.find(x=>x.id===t.ed);editing=i.id;$('#ic').value=i.category_id;$('#in').value=i.name;$('#ip').value=+i.price;$('#isave').textContent='Save item';$('#icancel').hidden=false;$('#in').focus()}
   if(t.di){stopEdit();const row=items.find(x=>x.id===t.di);write('menu_items?id=eq.'+q(row.id),'DELETE',null,'Item deleted',()=>write('menu_items','POST',row,'Item restored'))}
-  if(t.dc){stopEdit();const c=cats.find(x=>x.id===t.dc),l=items.filter(i=>i.category_id===c.id);
+  if(t.dc){stopEdit();stopRename();const c=cats.find(x=>x.id===t.dc),l=items.filter(i=>i.category_id===c.id);
     write('categories?id=eq.'+q(c.id),'DELETE',null,`Category and ${l.length} items deleted`,async()=>{if(await write('categories','POST',c)&&l.length)await write('menu_items','POST',l,'Category restored')})}
 };
 
